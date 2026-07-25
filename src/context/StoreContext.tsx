@@ -37,66 +37,46 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    async function loadUserStoreContext() {
+    async function loadContext() {
       try {
         const { data: { user } } = await supabase.auth.getUser();
-
         if (!user) {
           setLoading(false);
           return;
         }
 
-        // Busca os vínculos do usuário logado
-        const { data: userStores, error: userStoresError } = await supabase
+        const { data: userStores } = await supabase
           .from('user_stores')
           .select('store_id, role')
           .eq('user_id', user.id);
 
-        if (userStoresError || !userStores || userStores.length === 0) {
-          console.error('Usuário não possui lojas vinculadas.');
-          setLoading(false);
-          return;
+        const isAdmin = userStores?.some((us) => us.role === 'admin');
+        const allowedIds = userStores?.map((us) => us.store_id) || [];
+
+        let query = supabase.from('stores').select('*').order('name', { ascending: true });
+
+        if (!isAdmin && allowedIds.length > 0) {
+          query = query.in('id', allowedIds);
         }
 
-        const isAdmin = userStores.some((us) => us.role === 'admin');
-        const allowedStoreIds = userStores.map((us) => us.store_id);
+        const { data: storesData, error } = await query;
 
-        let storesData: Store[] | null = null;
-
-        if (isAdmin) {
-          // SE FOR ADMIN: Busca TODAS as lojas do sistema para gerenciar livremente
-          const { data, error } = await supabase
-            .from('stores')
-            .select('*')
-            .order('name', { ascending: true });
-          
-          if (!error) storesData = data;
-        } else {
-          // SE FOR STAFF: Busca apenas as lojas permitidas a ele
-          const { data, error } = await supabase
-            .from('stores')
-            .select('*')
-            .in('id', allowedStoreIds)
-            .order('name', { ascending: true });
-          
-          if (!error) storesData = data;
-        }
-
-        if (storesData && storesData.length > 0) {
+        if (!error && storesData && storesData.length > 0) {
           setStores(storesData);
-          setCurrentStoreId(storesData[0].id);
+          // Se não houver ID selecionado, pega o primeiro
+          setCurrentStoreId((prev) => prev || storesData[0].id);
         }
       } catch (err) {
-        console.error('Erro inesperado no contexto de lojas:', err);
+        console.error('Erro no contexto:', err);
       } finally {
         setLoading(false);
       }
     }
 
-    loadUserStoreContext();
+    loadContext();
   }, []);
 
-  const store = stores.find((s) => s.id === currentStoreId) || null;
+  const store = stores.find((s) => s.id === currentStoreId) || stores[0] || null;
 
   const setStoreId = (id: string) => {
     setCurrentStoreId(id);

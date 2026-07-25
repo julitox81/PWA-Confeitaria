@@ -1,3 +1,9 @@
+/**
+ * Arquivo: src/app/admin/page.tsx
+ * Descrição: Cockpit Master Multi-Tenant com Dashboard Global Expansível e Header Otimizado.
+ * Autor: Júlio Carnicelli
+ */
+
 'use client';
 
 import { useEffect, useState } from 'react';
@@ -46,6 +52,16 @@ export default function AdminCockpitPage() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
+  // Estados do Dashboard Executivo e Filial Expansível
+  const [dashboardData, setDashboardData] = useState({
+    totalRevenue: 0,
+    pendingBalance: 0,
+    totalOrders: 0,
+    storeBreakdown: [] as { storeId: string; storeName: string; count: number; revenue: number }[],
+  });
+  const [dashLoading, setDashLoading] = useState(false);
+  const [expandedStoreId, setExpandedStoreId] = useState<string | null>(null);
+
   // Formulário de Novo Pedido
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
@@ -85,6 +101,12 @@ export default function AdminCockpitPage() {
     };
   }, [store?.id]);
 
+  useEffect(() => {
+    if (activeTab === 'dashboard') {
+      fetchDashboardMetrics();
+    }
+  }, [activeTab]);
+
   async function fetchOrders() {
     if (!store?.id) {
       setLoading(false);
@@ -109,6 +131,52 @@ export default function AdminCockpitPage() {
       setOrders((data as Order[]) || []);
     }
     setLoading(false);
+  }
+
+  async function fetchDashboardMetrics() {
+    setDashLoading(true);
+    try {
+      const { data: ordersData, error: ordersError } = await supabase
+        .from('orders')
+        .select('total_amount, balance_due, store_id, status');
+
+      if (ordersError) throw ordersError;
+
+      const { data: storesData, error: storesError } = await supabase
+        .from('stores')
+        .select('id, name');
+
+      if (storesError) throw storesError;
+
+      let totalRev = 0;
+      let totalBal = 0;
+      const storeMap: { [key: string]: { storeId: string; storeName: string; count: number; revenue: number } } = {};
+
+      storesData?.forEach((s) => {
+        storeMap[s.id] = { storeId: s.id, storeName: s.name, count: 0, revenue: 0 };
+      });
+
+      ordersData?.forEach((o) => {
+        totalRev += o.total_amount || 0;
+        totalBal += o.balance_due || 0;
+
+        if (storeMap[o.store_id]) {
+          storeMap[o.store_id].count += 1;
+          storeMap[o.store_id].revenue += o.total_amount || 0;
+        }
+      });
+
+      setDashboardData({
+        totalRevenue: totalRev,
+        pendingBalance: totalBal,
+        totalOrders: ordersData?.length || 0,
+        storeBreakdown: Object.values(storeMap),
+      });
+    } catch (err) {
+      console.error('Erro ao carregar métricas do dashboard:', err);
+    } finally {
+      setDashLoading(false);
+    }
   }
 
   async function updateOrderStatus(orderId: string, currentStatus: string, direction: 'next' | 'prev') {
@@ -283,31 +351,41 @@ export default function AdminCockpitPage() {
             </button>
             <div>
               <div className="flex items-center gap-2">
-                <h1 className="text-sm md:text-base font-bold text-slate-800">{store?.name || "Cockpit Master"}</h1>
+                <h1 className="text-sm md:text-base font-bold text-slate-800">
+                  {activeTab === 'kanban' ? (store?.name || "Cockpit Master") : "Visão Executiva Global"}
+                </h1>
                 <span className="text-[10px] bg-purple-100 text-purple-700 font-bold px-2 py-0.5 rounded-full border border-purple-200">
                   ADMIN
                 </span>
               </div>
-              <p className="text-[11px] text-slate-500">Gestão Global e Multi-Unidade</p>
+              <p className="text-[11px] text-slate-500">Gestão Global e Multi-Unidade — Desenvolvido por Júlio Carnicelli</p>
             </div>
           </div>
 
-          {/* Seletor Master de Unidades & Ações */}
+          {/* Ações e Seletor do Header */}
           <div className="flex items-center gap-3">
-            <div className="hidden sm:flex items-center gap-2 bg-purple-50/50 border border-purple-200 px-3 py-1.5 rounded-lg">
-              <span className="text-xs font-semibold text-purple-700">Unidade:</span>
-              <select
-                value={currentStoreId || ''}
-                onChange={(e) => setStoreId(e.target.value)}
-                className="text-xs font-bold text-slate-800 bg-transparent focus:outline-none cursor-pointer"
-              >
-                {stores.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name} ({s.unit_type || 'LOJA'})
-                  </option>
-                ))}
-              </select>
-            </div>
+            {activeTab === 'kanban' && (
+              <div className="hidden sm:flex items-center gap-2 bg-purple-50/50 border border-purple-200 px-3 py-1.5 rounded-lg">
+                <span className="text-xs font-semibold text-purple-700">Unidade:</span>
+                <select
+                  value={currentStoreId || ''}
+                  onChange={(e) => setStoreId(e.target.value)}
+                  className="text-xs font-bold text-slate-800 bg-transparent focus:outline-none cursor-pointer"
+                >
+                  {stores.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name} ({s.unit_type || 'LOJA'})
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {activeTab === 'dashboard' && (
+              <div className="hidden sm:flex items-center gap-2 bg-emerald-50 border border-emerald-200 px-3 py-1.5 rounded-lg">
+                <span className="text-xs font-bold text-emerald-700">🌐 Consolidado de Todas as Lojas</span>
+              </div>
+            )}
 
             <button
               onClick={() => setIsModalOpen(true)}
@@ -315,8 +393,10 @@ export default function AdminCockpitPage() {
             >
               <Plus className="w-4 h-4" /> Novo Pedido
             </button>
+
+            {/* Botão de atualização unificado do Header */}
             <button 
-              onClick={fetchOrders} 
+              onClick={activeTab === 'kanban' ? fetchOrders : fetchDashboardMetrics} 
               className="text-xs bg-slate-800 text-white px-3 py-2 rounded-lg hover:bg-slate-700 transition cursor-pointer hidden md:block"
             >
               Atualizar Dados
@@ -454,12 +534,119 @@ export default function AdminCockpitPage() {
           )}
 
           {activeTab === 'dashboard' && (
-            <div className="bg-white p-8 rounded-2xl shadow-xs border border-slate-200 text-center space-y-3">
-              <LayoutDashboard className="w-12 h-12 text-pink-600 mx-auto" />
-              <h2 className="text-lg font-bold text-slate-800">Dashboard Consolidado</h2>
-              <p className="text-xs text-slate-500 max-w-md mx-auto">
-                Aqui a Bruna terá a visão financeira global, faturamento por filial, comparativo de vendas e relatórios em tempo real.
-              </p>
+            <div className="space-y-6">
+              {/* Título da Seção do Dashboard (Sem botão duplicado) */}
+              <div className="bg-white p-4 rounded-xl shadow-xs border border-slate-200">
+                <h2 className="text-base font-bold text-slate-800">Dashboard Executivo Global</h2>
+                <p className="text-xs text-slate-500">Métricas consolidadas de todas as unidades do grupo</p>
+              </div>
+
+              {dashLoading ? (
+                <div className="text-center py-12 text-slate-500 font-medium">Calculando indicadores financeiros...</div>
+              ) : (
+                <>
+                  {/* CARDS DE KPIS */}
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div className="bg-white p-5 rounded-xl shadow-xs border border-slate-200 space-y-1">
+                      <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Faturamento Total do Grupo</p>
+                      <p className="text-2xl font-extrabold text-slate-800">
+                        R$ {dashboardData.totalRevenue.toFixed(2)}
+                      </p>
+                      <p className="text-[11px] text-emerald-600 font-medium">Soma de todos os pedidos cadastrados</p>
+                    </div>
+
+                    <div className="bg-white p-5 rounded-xl shadow-xs border border-slate-200 space-y-1">
+                      <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Saldo Pendente a Receber</p>
+                      <p className="text-2xl font-extrabold text-amber-600">
+                        R$ {dashboardData.pendingBalance.toFixed(2)}
+                      </p>
+                      <p className="text-[11px] text-slate-500 font-medium">Valores a receber nas entregas/retiradas</p>
+                    </div>
+
+                    <div className="bg-white p-5 rounded-xl shadow-xs border border-slate-200 space-y-1">
+                      <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Total de Pedidos</p>
+                      <p className="text-2xl font-extrabold text-pink-600">
+                        {dashboardData.totalOrders}
+                      </p>
+                      <p className="text-[11px] text-slate-500 font-medium">Volume geral de produção</p>
+                    </div>
+                  </div>
+
+                  {/* DESEMPENHO POR UNIDADE (EXPANSÍVEL) */}
+                  <div className="bg-white rounded-xl shadow-xs border border-slate-200 p-5 space-y-4">
+                    <div>
+                      <h3 className="font-bold text-slate-800 text-sm">Visão Detalhada por Unidade / Filial</h3>
+                      <p className="text-xs text-slate-500">Clique em uma unidade para expandir o resumo gerencial e financeiro específico</p>
+                    </div>
+
+                    <div className="space-y-3">
+                      {dashboardData.storeBreakdown.map((item, idx) => {
+                        const isExpanded = expandedStoreId === item.storeId;
+                        const avgTicket = item.count > 0 ? item.revenue / item.count : 0;
+
+                        return (
+                          <div key={idx} className="border border-slate-200 rounded-xl overflow-hidden transition">
+                            {/* Linha Principal (Clicável) */}
+                            <div 
+                              onClick={() => setExpandedStoreId(isExpanded ? null : item.storeId)}
+                              className="p-4 bg-slate-50/60 hover:bg-slate-100/80 flex items-center justify-between cursor-pointer transition"
+                            >
+                              <div className="flex items-center gap-3">
+                                <div className="bg-pink-100 p-2 rounded-lg text-pink-600 font-bold text-xs">
+                                  {item.storeName.substring(0, 2).toUpperCase()}
+                                </div>
+                                <div>
+                                  <h4 className="font-bold text-slate-800 text-xs md:text-sm">{item.storeName}</h4>
+                                  <p className="text-[11px] text-slate-500">{item.count} pedido(s) registrado(s)</p>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-6">
+                                <div className="text-right">
+                                  <p className="text-xs font-bold text-emerald-600">R$ {item.revenue.toFixed(2)}</p>
+                                  <p className="text-[10px] text-slate-400">Faturamento Parcial</p>
+                                </div>
+                                <span className="text-xs font-bold text-slate-400">
+                                  {isExpanded ? '▲' : '▼'}
+                                </span>
+                              </div>
+                            </div>
+
+                            {/* Conteúdo Expansível com Informações Gerenciais */}
+                            {isExpanded && (
+                              <div className="p-4 bg-white border-t border-slate-200 grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+                                <div className="bg-slate-50 p-3 rounded-lg border border-slate-100 space-y-1">
+                                  <span className="text-slate-400 font-medium">Ticket Médio por Pedido</span>
+                                  <p className="text-base font-bold text-slate-800">R$ {avgTicket.toFixed(2)}</p>
+                                </div>
+                                <div className="bg-slate-50 p-3 rounded-lg border border-slate-100 space-y-1">
+                                  <span className="text-slate-400 font-medium">Volume de Produção</span>
+                                  <p className="text-base font-bold text-purple-600">{item.count} pedidos ativos</p>
+                                </div>
+                                <div className="bg-slate-50 p-3 rounded-lg border border-slate-100 space-y-1 flex items-center justify-between">
+                                  <div>
+                                    <span className="text-slate-400 font-medium block">Ação Rápida</span>
+                                    <p className="text-slate-600 font-semibold">Ir para o Kanban desta loja</p>
+                                  </div>
+                                  <button
+                                    onClick={() => {
+                                      setStoreId(item.storeId);
+                                      setActiveTab('kanban');
+                                    }}
+                                    className="bg-pink-600 hover:bg-pink-700 text-white px-3 py-1.5 rounded-md font-medium transition cursor-pointer"
+                                  >
+                                    Acessar Loja
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </>
+              )}
             </div>
           )}
 
