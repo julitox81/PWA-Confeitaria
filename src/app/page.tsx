@@ -1,10 +1,22 @@
+/**
+ * Arquivo: src/app/page.tsx
+ * Módulo: Painel Operacional da Cozinha (Kanban)
+ * Desenvolvido por: Júlio Carnicelli
+ */
+
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useStore } from '@/context/StoreContext';
 import { useRouter } from 'next/navigation';
 import { MessageCircle, Clock, DollarSign, Store as StoreIcon, ChevronRight, ChevronLeft, Plus, X, LogOut } from 'lucide-react';
+
+interface OrderItem {
+  product_name: string;
+  quantity: number;
+  customization_details: string;
+}
 
 interface Order {
   id: string;
@@ -19,7 +31,7 @@ interface Order {
   balance_due: number;
   notes: string;
   customers: { name: string; phone: string };
-  order_items: { product_name: string; quantity: number; customization_details: string }[];
+  order_items: OrderItem[];
 }
 
 const STATUS_COLUMNS = [
@@ -32,6 +44,7 @@ const STATUS_COLUMNS = [
 export default function KitchenPage() {
   const router = useRouter();
   const { store, loading: storeLoading } = useStore();
+  
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
@@ -39,7 +52,7 @@ export default function KitchenPage() {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
-  // Formulário
+  // Estados do Formulário de Pedido
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [deliveryType, setDeliveryType] = useState('DELIVERY');
@@ -50,7 +63,13 @@ export default function KitchenPage() {
   const [totalAmount, setTotalAmount] = useState('');
   const [depositAmount, setDepositAmount] = useState('');
 
-  // 🔒 Validação de Sessão (Proteção de Rota)
+  // Título dinâmico da aba com autoria
+  useEffect(() => {
+    const storeTitle = store?.name ? `${store.name} — Painel da Cozinha` : 'Painel da Cozinha';
+    document.title = `${storeTitle} | Desenvolvido por Júlio Carnicelli`;
+  }, [store?.name]);
+
+  // Validação de Sessão
   useEffect(() => {
     async function checkUserSession() {
       const { data: { session } } = await supabase.auth.getSession();
@@ -60,6 +79,28 @@ export default function KitchenPage() {
     }
     checkUserSession();
   }, [router]);
+
+  const fetchOrders = useCallback(async () => {
+    if (!store?.id) return;
+    setLoading(true);
+
+    const { data, error } = await supabase
+      .from('orders')
+      .select(`
+        *,
+        customers (name, phone),
+        order_items (product_name, quantity, customization_details)
+      `)
+      .eq('store_id', store.id)
+      .order('display_code', { ascending: true });
+
+    if (error) {
+      console.error('Erro ao buscar pedidos:', error);
+    } else {
+      setOrders((data as Order[]) || []);
+    }
+    setLoading(false);
+  }, [store?.id]);
 
   useEffect(() => {
     if (!store?.id) return;
@@ -85,29 +126,7 @@ export default function KitchenPage() {
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [store?.id]);
-
-  async function fetchOrders() {
-    if (!store?.id) return;
-    setLoading(true);
-
-    const { data, error } = await supabase
-      .from('orders')
-      .select(`
-        *,
-        customers (name, phone),
-        order_items (product_name, quantity, customization_details)
-      `)
-      .eq('store_id', store.id)
-      .order('display_code', { ascending: true });
-
-    if (error) {
-      console.error('Erro ao buscar pedidos:', error);
-    } else {
-      setOrders(data as Order[]);
-    }
-    setLoading(false);
-  }
+  }, [store?.id, fetchOrders]);
 
   async function updateOrderStatus(orderId: string, currentStatus: string, direction: 'next' | 'prev') {
     const currentIndex = STATUS_COLUMNS.findIndex((col) => col.id === currentStatus);
@@ -205,154 +224,162 @@ export default function KitchenPage() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-100 p-6">
-      {/* Header Operacional com Botão de Sair */}
-      <header className="mb-6 flex items-center justify-between bg-white p-4 rounded-xl shadow-xs border border-slate-200">
-        <div className="flex items-center gap-3">
-          {store?.logo_url ? (
-            <img 
-              src={store.logo_url} 
-              alt={store.name} 
-              className="w-12 h-12 rounded-lg object-cover border border-pink-200 shadow-xs" 
-            />
-          ) : (
-            <div className="bg-pink-100 p-2.5 rounded-lg text-pink-600">
-              <StoreIcon className="w-6 h-6" />
-            </div>
-          )}
-          <div>
-            <div className="flex items-center gap-2">
-              <h1 className="text-xl font-bold text-slate-800">{store?.name || "Painel da Cozinha"}</h1>
-              {store?.unit_type && (
-                <span className="text-[10px] bg-pink-50 text-pink-700 font-semibold px-2 py-0.5 rounded-full border border-pink-200">
-                  {store.unit_type}
-                </span>
-              )}
-            </div>
-            <p className="text-xs text-slate-500">{store?.phone ? `Contato: ${store.phone}` : "Gestão de Pedidos"}</p>
-          </div>
-        </div>
-
-        <div className="flex gap-2 items-center">
-          <button
-            onClick={() => setIsModalOpen(true)}
-            className="text-xs bg-pink-600 hover:bg-pink-700 text-white font-medium px-3 py-2 rounded-lg transition flex items-center gap-1 cursor-pointer"
-          >
-            <Plus className="w-4 h-4" /> Novo Pedido
-          </button>
-          <button 
-            onClick={fetchOrders} 
-            className="text-xs bg-slate-800 text-white px-3 py-2 rounded-lg hover:bg-slate-700 transition cursor-pointer"
-          >
-            Atualizar Dados
-          </button>
-          <button
-            onClick={handleLogout}
-            title="Sair do Sistema"
-            className="text-xs bg-red-50 hover:bg-red-100 text-red-600 p-2 rounded-lg transition border border-red-200 cursor-pointer"
-          >
-            <LogOut className="w-4 h-4" />
-          </button>
-        </div>
-      </header>
-
-      {/* Grid do Kanban Operacional */}
-      {loading ? (
-        <div className="text-center py-12 text-slate-500 font-medium">Carregando pedidos...</div>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-          {STATUS_COLUMNS.map((col, colIndex) => {
-            const colOrders = orders.filter((o) => o.status === col.id);
-            return (
-              <div key={col.id} className={`rounded-xl border-t-4 ${col.color} p-4 bg-slate-50/80 shadow-xs border border-slate-200`}>
-                <div className="flex justify-between items-center mb-3">
-                  <h2 className="font-semibold text-slate-700 text-sm">{col.title}</h2>
-                  <span className="bg-slate-200 text-slate-700 text-xs px-2 py-0.5 rounded-full font-bold">
-                    {colOrders.length}
-                  </span>
-                </div>
-
-                <div className="space-y-3">
-                  {colOrders.map((order) => (
-                    <div 
-                      key={order.id} 
-                      className={`bg-white p-4 rounded-lg border border-slate-200 shadow-xs space-y-2 transition-all ${
-                        updatingId === order.id ? 'opacity-50 pointer-events-none' : ''
-                      }`}
-                    >
-                      <div className="flex justify-between items-start">
-                        <span className="font-bold text-pink-600 text-sm">#{order.display_code}</span>
-                        <span className="text-xs bg-slate-100 px-2 py-0.5 rounded text-slate-600 font-medium">
-                          {order.delivery_type === 'DELIVERY' ? '🛵 Entrega' : '🏪 Retirada'}
-                        </span>
-                      </div>
-
-                      <h3 className="font-semibold text-slate-800 text-sm">{order.customers?.name}</h3>
-
-                      <div className="bg-slate-50 p-2 rounded text-xs text-slate-600 space-y-1 border border-slate-100">
-                        {order.order_items?.map((item, idx) => (
-                          <div key={idx}>
-                            <p className="font-medium text-slate-700">{item.quantity}x {item.product_name}</p>
-                            {item.customization_details && (
-                              <p className="text-[10px] text-slate-500 italic">{item.customization_details}</p>
-                            )}
-                          </div>
-                        ))}
-                      </div>
-
-                      <div className="flex items-center justify-between text-xs text-slate-600 pt-1 border-t border-slate-100">
-                        <div className="flex items-center gap-1">
-                          <Clock className="w-3.5 h-3.5 text-slate-400" />
-                          <span>{order.delivery_time?.substring(0, 5)}</span>
-                        </div>
-                        <div className="flex items-center gap-1 font-semibold text-slate-700">
-                          <DollarSign className="w-3.5 h-3.5 text-emerald-600" />
-                          <span>R$ {order.balance_due?.toFixed(2)} pendente</span>
-                        </div>
-                      </div>
-
-                      <a
-                        href={getWhatsAppLink(
-                          order.customers?.phone,
-                          order.customers?.name,
-                          order.display_code,
-                          order.status,
-                          order.balance_due
-                        )}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="w-full mt-2 flex items-center justify-center gap-1.5 bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-medium py-1.5 rounded-md transition"
-                      >
-                        <MessageCircle className="w-3.5 h-3.5" />
-                        Avisar no WhatsApp
-                      </a>
-
-                      <div className="flex gap-2 pt-2 border-t border-slate-100">
-                        {colIndex > 0 && (
-                          <button
-                            onClick={() => updateOrderStatus(order.id, order.status, 'prev')}
-                            className="flex-1 flex items-center justify-center gap-1 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs py-1.5 px-2 rounded-md transition font-medium cursor-pointer"
-                          >
-                            <ChevronLeft className="w-3.5 h-3.5" /> Voltar
-                          </button>
-                        )}
-                        {colIndex < STATUS_COLUMNS.length - 1 && (
-                          <button
-                            onClick={() => updateOrderStatus(order.id, order.status, 'next')}
-                            className="flex-1 flex items-center justify-center gap-1 bg-slate-800 hover:bg-slate-900 text-white text-xs py-1.5 px-2 rounded-md transition font-medium cursor-pointer"
-                          >
-                            Avançar <ChevronRight className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
+    <div className="min-h-screen bg-slate-100 p-6 flex flex-col justify-between">
+      <div>
+        {/* Header Operacional */}
+        <header className="mb-6 flex items-center justify-between bg-white p-4 rounded-xl shadow-xs border border-slate-200">
+          <div className="flex items-center gap-3">
+            {store?.logo_url ? (
+              <img 
+                src={store.logo_url} 
+                alt={store.name} 
+                className="w-12 h-12 rounded-lg object-cover border border-pink-200 shadow-xs" 
+              />
+            ) : (
+              <div className="bg-pink-100 p-2.5 rounded-lg text-pink-600">
+                <StoreIcon className="w-6 h-6" />
               </div>
-            );
-          })}
-        </div>
-      )}
+            )}
+            <div>
+              <div className="flex items-center gap-2">
+                <h1 className="text-xl font-bold text-slate-800">{store?.name || "Painel da Cozinha"}</h1>
+                {store?.unit_type && (
+                  <span className="text-[10px] bg-pink-50 text-pink-700 font-semibold px-2 py-0.5 rounded-full border border-pink-200">
+                    {store.unit_type}
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-slate-500">{store?.phone ? `Contato: ${store.phone}` : "Gestão de Pedidos"}</p>
+            </div>
+          </div>
+
+          <div className="flex gap-2 items-center">
+            <button
+              onClick={() => setIsModalOpen(true)}
+              className="text-xs bg-pink-600 hover:bg-pink-700 text-white font-medium px-3 py-2 rounded-lg transition flex items-center gap-1 cursor-pointer"
+            >
+              <Plus className="w-4 h-4" /> Novo Pedido
+            </button>
+            <button 
+              onClick={fetchOrders} 
+              className="text-xs bg-slate-800 text-white px-3 py-2 rounded-lg hover:bg-slate-700 transition cursor-pointer"
+            >
+              Atualizar Dados
+            </button>
+            <button
+              onClick={handleLogout}
+              title="Sair do Sistema"
+              className="text-xs bg-red-50 hover:bg-red-100 text-red-600 p-2 rounded-lg transition border border-red-200 cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
+        </header>
+
+        {/* Grid do Kanban */}
+        {loading ? (
+          <div className="text-center py-12 text-slate-500 font-medium">Carregando pedidos...</div>
+        ) : (
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+            {STATUS_COLUMNS.map((col, colIndex) => {
+              const colOrders = orders.filter((o) => o.status === col.id);
+              return (
+                <div key={col.id} className={`rounded-xl border-t-4 ${col.color} p-4 bg-slate-50/80 shadow-xs border border-slate-200`}>
+                  <div className="flex justify-between items-center mb-3">
+                    <h2 className="font-semibold text-slate-700 text-sm">{col.title}</h2>
+                    <span className="bg-slate-200 text-slate-700 text-xs px-2 py-0.5 rounded-full font-bold">
+                      {colOrders.length}
+                    </span>
+                  </div>
+
+                  <div className="space-y-3">
+                    {colOrders.map((order) => (
+                      <div 
+                        key={order.id} 
+                        className={`bg-white p-4 rounded-lg border border-slate-200 shadow-xs space-y-2 transition-all ${
+                          updatingId === order.id ? 'opacity-50 pointer-events-none' : ''
+                        }`}
+                      >
+                        <div className="flex justify-between items-start">
+                          <span className="font-bold text-pink-600 text-sm">#{order.display_code}</span>
+                          <span className="text-xs bg-slate-100 px-2 py-0.5 rounded text-slate-600 font-medium">
+                            {order.delivery_type === 'DELIVERY' ? '🛵 Entrega' : '🏪 Retirada'}
+                          </span>
+                        </div>
+
+                        <h3 className="font-semibold text-slate-800 text-sm">{order.customers?.name}</h3>
+
+                        <div className="bg-slate-50 p-2 rounded text-xs text-slate-600 space-y-1 border border-slate-100">
+                          {order.order_items?.map((item, idx) => (
+                            <div key={idx}>
+                              <p className="font-medium text-slate-700">{item.quantity}x {item.product_name}</p>
+                              {item.customization_details && (
+                                <p className="text-[10px] text-slate-500 italic">{item.customization_details}</p>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+
+                        <div className="flex items-center justify-between text-xs text-slate-600 pt-1 border-t border-slate-100">
+                          <div className="flex items-center gap-1">
+                            <Clock className="w-3.5 h-3.5 text-slate-400" />
+                            <span>{order.delivery_time?.substring(0, 5)}</span>
+                          </div>
+                          <div className="flex items-center gap-1 font-semibold text-slate-700">
+                            <DollarSign className="w-3.5 h-3.5 text-emerald-600" />
+                            <span>R$ {order.balance_due?.toFixed(2)} pendente</span>
+                          </div>
+                        </div>
+
+                        <a
+                          href={getWhatsAppLink(
+                            order.customers?.phone,
+                            order.customers?.name,
+                            order.display_code,
+                            order.status,
+                            order.balance_due
+                          )}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="w-full mt-2 flex items-center justify-center gap-1.5 bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-medium py-1.5 rounded-md transition"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" />
+                          Avisar no WhatsApp
+                        </a>
+
+                        <div className="flex gap-2 pt-2 border-t border-slate-100">
+                          {colIndex > 0 && (
+                            <button
+                              onClick={() => updateOrderStatus(order.id, order.status, 'prev')}
+                              className="flex-1 flex items-center justify-center gap-1 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs py-1.5 px-2 rounded-md transition font-medium cursor-pointer"
+                            >
+                              <ChevronLeft className="w-3.5 h-3.5" /> Voltar
+                            </button>
+                          )}
+                          {colIndex < STATUS_COLUMNS.length - 1 && (
+                            <button
+                              onClick={() => updateOrderStatus(order.id, order.status, 'next')}
+                              className="flex-1 flex items-center justify-center gap-1 bg-slate-800 hover:bg-slate-900 text-white text-xs py-1.5 px-2 rounded-md transition font-medium cursor-pointer"
+                            >
+                              Avançar <ChevronRight className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* RODAPÉ COM ASSINATURA */}
+      <footer className="mt-12 py-4 border-t border-slate-200 text-center text-xs text-slate-400 flex flex-col sm:flex-row items-center justify-between gap-2">
+        <span>© {new Date().getFullYear()} SaaS Confeitarias — Todos os direitos reservados.</span>
+        <span className="font-medium text-slate-600">Desenvolvido por Júlio Carnicelli</span>
+      </footer>
 
       {/* MODAL DE NOVO PEDIDO */}
       {isModalOpen && (

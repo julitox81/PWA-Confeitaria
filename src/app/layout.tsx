@@ -1,3 +1,9 @@
+/**
+ * Arquivo: src/app/layout.tsx
+ * Módulo: Layout Raiz e Configuração PWA
+ * Desenvolvido por: Júlio Carnicelli
+ */
+
 import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono } from "next/font/google";
 import "./globals.css";
@@ -14,8 +20,12 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Painel da Cozinha — Multi-Tenant",
+  title: {
+    default: "Painel da Cozinha — Multi-Tenant",
+    template: "%s | Cockpit Master",
+  },
   description: "Sistema de Gestão de Pedidos e Entregas em Tempo Real",
+  authors: [{ name: "Júlio Carnicelli" }],
   manifest: "/manifest.json",
   appleWebApp: {
     capable: true,
@@ -42,7 +52,7 @@ export default function RootLayout({
       lang="pt-BR"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col">
+      <body className="min-h-full flex flex-col bg-slate-100 text-slate-800">
         <StoreProvider>
           {children}
         </StoreProvider>

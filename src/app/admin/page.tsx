@@ -1,12 +1,12 @@
 /**
  * Arquivo: src/app/admin/page.tsx
- * Descrição: Cockpit Master Multi-Tenant com Dashboard Global Expansível e Header Otimizado.
- * Autor: Júlio Carnicelli
+ * Módulo: Painel Administrativo / Cockpit Master Multi-Tenant
+ * Desenvolvido por: Júlio Carnicelli
  */
 
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useCallback } from 'react';
 import { supabase } from '@/lib/supabase';
 import { useStore } from '@/context/StoreContext';
 import { 
@@ -15,6 +15,12 @@ import {
   Kanban, Users, Settings, LogOut 
 } from 'lucide-react';
 import { useRouter } from 'next/navigation';
+
+interface OrderItem {
+  product_name: string;
+  quantity: number;
+  customization_details: string;
+}
 
 interface Order {
   id: string;
@@ -29,7 +35,14 @@ interface Order {
   balance_due: number;
   notes: string;
   customers: { name: string; phone: string };
-  order_items: { product_name: string; quantity: number; customization_details: string }[];
+  order_items: OrderItem[];
+}
+
+interface StoreBreakdown {
+  storeId: string;
+  storeName: string;
+  count: number;
+  revenue: number;
 }
 
 const STATUS_COLUMNS = [
@@ -42,27 +55,27 @@ const STATUS_COLUMNS = [
 export default function AdminCockpitPage() {
   const router = useRouter();
   const { store, stores, currentStoreId, setStoreId, loading: storeLoading } = useStore();
+  
   const [orders, setOrders] = useState<Order[]>([]);
   const [loading, setLoading] = useState(true);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [selectedKanbanStore, setSelectedKanbanStore] = useState<string>('ALL');
 
-  // Estados de navegação e modal
   const [activeTab, setActiveTab] = useState<'kanban' | 'dashboard' | 'users' | 'settings'>('kanban');
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
-  // Estados do Dashboard Executivo e Filial Expansível
   const [dashboardData, setDashboardData] = useState({
     totalRevenue: 0,
     pendingBalance: 0,
     totalOrders: 0,
-    storeBreakdown: [] as { storeId: string; storeName: string; count: number; revenue: number }[],
+    storeBreakdown: [] as StoreBreakdown[],
   });
   const [dashLoading, setDashLoading] = useState(false);
   const [expandedStoreId, setExpandedStoreId] = useState<string | null>(null);
 
-  // Formulário de Novo Pedido
+  // Form State
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
   const [deliveryType, setDeliveryType] = useState('DELIVERY');
@@ -73,56 +86,34 @@ export default function AdminCockpitPage() {
   const [totalAmount, setTotalAmount] = useState('');
   const [depositAmount, setDepositAmount] = useState('');
 
+  // Atualiza título da aba do navegador dinamicamente
   useEffect(() => {
-    if (!store?.id) {
-      setLoading(false);
-      return;
-    }
-    fetchOrders();
-
-    const channel = supabase
-      .channel(`admin-store-${store.id}-realtime`)
-      .on(
-        'postgres_changes',
-        {
-          event: '*',
-          schema: 'public',
-          table: 'orders',
-          filter: `store_id=eq.${store.id}`,
-        },
-        () => {
-          fetchOrders();
-        }
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [store?.id]);
+    const storeTitle = store?.name ? `${store.name} — Cockpit Master` : 'Cockpit Master';
+    document.title = `${storeTitle} | Desenvolvido por Júlio Carnicelli`;
+  }, [store?.name]);
 
   useEffect(() => {
-    if (activeTab === 'dashboard') {
-      fetchDashboardMetrics();
+    if (currentStoreId && selectedKanbanStore !== 'ALL') {
+      setSelectedKanbanStore(currentStoreId);
     }
-  }, [activeTab]);
+  }, [currentStoreId]);
 
-  async function fetchOrders() {
-    if (!store?.id) {
-      setLoading(false);
-      return;
-    }
+  const fetchOrders = useCallback(async () => {
     setLoading(true);
-
-    const { data, error } = await supabase
+    let query = supabase
       .from('orders')
       .select(`
         *,
         customers (name, phone),
         order_items (product_name, quantity, customization_details)
       `)
-      .eq('store_id', store.id)
       .order('display_code', { ascending: true });
+
+    if (selectedKanbanStore !== 'ALL') {
+      query = query.eq('store_id', selectedKanbanStore);
+    }
+
+    const { data, error } = await query;
 
     if (error) {
       console.error('Erro ao buscar pedidos:', error);
@@ -131,9 +122,25 @@ export default function AdminCockpitPage() {
       setOrders((data as Order[]) || []);
     }
     setLoading(false);
-  }
+  }, [selectedKanbanStore]);
 
-  async function fetchDashboardMetrics() {
+  useEffect(() => {
+    if (!stores.length) return;
+    fetchOrders();
+
+    const channel = supabase
+      .channel('admin-all-stores-orders-realtime')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'orders' }, () => {
+        fetchOrders();
+      })
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [selectedKanbanStore, stores, fetchOrders]);
+
+  const fetchDashboardMetrics = useCallback(async () => {
     setDashLoading(true);
     try {
       const { data: ordersData, error: ordersError } = await supabase
@@ -150,7 +157,7 @@ export default function AdminCockpitPage() {
 
       let totalRev = 0;
       let totalBal = 0;
-      const storeMap: { [key: string]: { storeId: string; storeName: string; count: number; revenue: number } } = {};
+      const storeMap: { [key: string]: StoreBreakdown } = {};
 
       storesData?.forEach((s) => {
         storeMap[s.id] = { storeId: s.id, storeName: s.name, count: 0, revenue: 0 };
@@ -173,9 +180,22 @@ export default function AdminCockpitPage() {
         storeBreakdown: Object.values(storeMap),
       });
     } catch (err) {
-      console.error('Erro ao carregar métricas do dashboard:', err);
+      console.error('Erro ao carregar métricas:', err);
     } finally {
       setDashLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeTab === 'dashboard') {
+      fetchDashboardMetrics();
+    }
+  }, [activeTab, fetchDashboardMetrics]);
+
+  async function handleKanbanStoreChange(storeIdValue: string) {
+    setSelectedKanbanStore(storeIdValue);
+    if (storeIdValue !== 'ALL') {
+      setStoreId(storeIdValue);
     }
   }
 
@@ -258,6 +278,11 @@ export default function AdminCockpitPage() {
     setDepositAmount('');
   }
 
+  function getStoreName(storeId: string) {
+    const found = stores.find((s) => s.id === storeId);
+    return found ? found.name : 'Loja';
+  }
+
   function getWhatsAppLink(phone: string, customerName: string, code: number, status: string, balance: number) {
     const cleanPhone = phone?.replace(/\D/g, '') || '';
     let msg = `Olá *${customerName}*! Sobre o seu pedido *#${code}*: `;
@@ -275,60 +300,87 @@ export default function AdminCockpitPage() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-100 flex">
-      {/* SIDEBAR / MENU SANDUÍCHE */}
-      <aside className={`bg-slate-900 text-slate-300 w-64 flex flex-col transition-all duration-300 fixed inset-y-0 left-0 z-40 ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full'} md:translate-x-0 md:static`}>
-        <div className="p-5 border-b border-slate-800 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <div className="bg-pink-600 p-2 rounded-lg text-white">
-              <StoreIcon className="w-5 h-5" />
+    <div className="min-h-screen bg-slate-100 flex relative overflow-x-hidden">
+      {isSidebarOpen && (
+        <div 
+          onClick={() => setIsSidebarOpen(false)}
+          className="fixed inset-0 bg-slate-950/50 z-30 md:hidden backdrop-blur-xs"
+        />
+      )}
+
+      {/* SIDEBAR */}
+      <aside className={`bg-slate-900 text-slate-300 w-64 flex flex-col justify-between transition-all duration-300 fixed inset-y-0 left-0 z-40 shadow-xl ${isSidebarOpen ? 'translate-x-0' : '-translate-x-full'}`}>
+        <div>
+          <div className="p-5 border-b border-slate-800 flex items-center justify-between">
+            <div className="flex items-center gap-3">
+              {store?.logo_url ? (
+                <img src={store.logo_url} alt="Logo" className="w-9 h-9 rounded-lg object-cover bg-white p-0.5 shadow-sm" />
+              ) : (
+                <div className="bg-pink-600 p-2 rounded-lg text-white shadow-sm">
+                  <StoreIcon className="w-5 h-5" />
+                </div>
+              )}
+              <div>
+                <span className="font-bold text-white text-xs tracking-wide block truncate max-w-[130px]">
+                  {store?.name || 'SaaS Confeitarias'}
+                </span>
+                <span className="text-[10px] text-slate-400 uppercase tracking-wider block">
+                  {store?.unit_type || 'Cockpit Master'}
+                </span>
+              </div>
             </div>
-            <span className="font-bold text-white text-sm tracking-wide">SaaS Confeitarias</span>
+            <button onClick={() => setIsSidebarOpen(false)} className="md:hidden text-slate-400 hover:text-white cursor-pointer p-1">
+              <X className="w-5 h-5" />
+            </button>
           </div>
-          <button onClick={() => setIsSidebarOpen(false)} className="md:hidden text-slate-400 hover:text-white">
-            <X className="w-5 h-5" />
-          </button>
+
+          <nav className="p-4 space-y-1">
+            <button
+              onClick={() => setActiveTab('kanban')}
+              className={`w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-medium transition cursor-pointer ${
+                activeTab === 'kanban' ? 'bg-pink-600 text-white' : 'hover:bg-slate-800 text-slate-400 hover:text-white'
+              }`}
+            >
+              <div className="flex items-center gap-3">
+                <Kanban className="w-4 h-4" /> Gestão de Pedidos
+              </div>
+              {orders.length > 0 && activeTab === 'kanban' && (
+                <span className="bg-pink-500 text-white text-[10px] font-bold px-1.5 py-0.5 rounded-full">
+                  {orders.length}
+                </span>
+              )}
+            </button>
+
+            <button
+              onClick={() => setActiveTab('dashboard')}
+              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-xs font-medium transition cursor-pointer ${
+                activeTab === 'dashboard' ? 'bg-pink-600 text-white' : 'hover:bg-slate-800 text-slate-400 hover:text-white'
+              }`}
+            >
+              <LayoutDashboard className="w-4 h-4" /> Dashboard Consolidado
+            </button>
+
+            <button
+              onClick={() => setActiveTab('users')}
+              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-xs font-medium transition cursor-pointer ${
+                activeTab === 'users' ? 'bg-pink-600 text-white' : 'hover:bg-slate-800 text-slate-400 hover:text-white'
+              }`}
+            >
+              <Users className="w-4 h-4" /> Gestão de Usuários
+            </button>
+
+            <button
+              onClick={() => setActiveTab('settings')}
+              className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-xs font-medium transition cursor-pointer ${
+                activeTab === 'settings' ? 'bg-pink-600 text-white' : 'hover:bg-slate-800 text-slate-400 hover:text-white'
+              }`}
+            >
+              <Settings className="w-4 h-4" /> Configurações da Loja
+            </button>
+          </nav>
         </div>
 
-        <nav className="flex-1 p-4 space-y-1">
-          <button
-            onClick={() => setActiveTab('kanban')}
-            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-xs font-medium transition cursor-pointer ${
-              activeTab === 'kanban' ? 'bg-pink-600 text-white' : 'hover:bg-slate-800 text-slate-400 hover:text-white'
-            }`}
-          >
-            <Kanban className="w-4 h-4" /> Gestão de Pedidos
-          </button>
-
-          <button
-            onClick={() => setActiveTab('dashboard')}
-            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-xs font-medium transition cursor-pointer ${
-              activeTab === 'dashboard' ? 'bg-pink-600 text-white' : 'hover:bg-slate-800 text-slate-400 hover:text-white'
-            }`}
-          >
-            <LayoutDashboard className="w-4 h-4" /> Dashboard Consolidado
-          </button>
-
-          <button
-            onClick={() => setActiveTab('users')}
-            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-xs font-medium transition cursor-pointer ${
-              activeTab === 'users' ? 'bg-pink-600 text-white' : 'hover:bg-slate-800 text-slate-400 hover:text-white'
-            }`}
-          >
-            <Users className="w-4 h-4" /> Gestão de Usuários
-          </button>
-
-          <button
-            onClick={() => setActiveTab('settings')}
-            className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-xs font-medium transition cursor-pointer ${
-              activeTab === 'settings' ? 'bg-pink-600 text-white' : 'hover:bg-slate-800 text-slate-400 hover:text-white'
-            }`}
-          >
-            <Settings className="w-4 h-4" /> Configurações da Loja
-          </button>
-        </nav>
-
-        <div className="p-4 border-t border-slate-800">
+        <div className="p-4 border-t border-slate-800 space-y-3">
           <button
             onClick={handleLogout}
             className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium text-red-400 hover:bg-red-500/10 transition cursor-pointer"
@@ -339,8 +391,7 @@ export default function AdminCockpitPage() {
       </aside>
 
       {/* CONTEÚDO PRINCIPAL */}
-      <div className="flex-1 flex flex-col min-w-0">
-        {/* HEADER EXECUTIVO */}
+      <div className={`flex-1 flex flex-col min-w-0 transition-all duration-300 w-full ${isSidebarOpen ? 'md:ml-64' : 'md:ml-0'}`}>
         <header className="bg-white border-b border-slate-200 p-4 flex items-center justify-between gap-4 sticky top-0 z-30 shadow-xs">
           <div className="flex items-center gap-3">
             <button
@@ -352,26 +403,28 @@ export default function AdminCockpitPage() {
             <div>
               <div className="flex items-center gap-2">
                 <h1 className="text-sm md:text-base font-bold text-slate-800">
-                  {activeTab === 'kanban' ? (store?.name || "Cockpit Master") : "Visão Executiva Global"}
+                  {activeTab === 'kanban' 
+                    ? (selectedKanbanStore === 'ALL' ? '🌐 Todas as Lojas (Consolidado)' : (store?.name || "Cockpit Master")) 
+                    : "Visão Executiva Global"}
                 </h1>
                 <span className="text-[10px] bg-purple-100 text-purple-700 font-bold px-2 py-0.5 rounded-full border border-purple-200">
                   ADMIN
                 </span>
               </div>
-              <p className="text-[11px] text-slate-500">Gestão Global e Multi-Unidade — Desenvolvido por Júlio Carnicelli</p>
+              <p className="text-[11px] text-slate-500">Gestão Global e Multi-Unidade</p>
             </div>
           </div>
 
-          {/* Ações e Seletor do Header */}
           <div className="flex items-center gap-3">
             {activeTab === 'kanban' && (
               <div className="hidden sm:flex items-center gap-2 bg-purple-50/50 border border-purple-200 px-3 py-1.5 rounded-lg">
                 <span className="text-xs font-semibold text-purple-700">Unidade:</span>
                 <select
-                  value={currentStoreId || ''}
-                  onChange={(e) => setStoreId(e.target.value)}
+                  value={selectedKanbanStore}
+                  onChange={(e) => handleKanbanStoreChange(e.target.value)}
                   className="text-xs font-bold text-slate-800 bg-transparent focus:outline-none cursor-pointer"
                 >
+                  <option value="ALL">🌐 Todas as Lojas (Consolidado)</option>
                   {stores.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.name} ({s.unit_type || 'LOJA'})
@@ -394,7 +447,6 @@ export default function AdminCockpitPage() {
               <Plus className="w-4 h-4" /> Novo Pedido
             </button>
 
-            {/* Botão de atualização unificado do Header */}
             <button 
               onClick={activeTab === 'kanban' ? fetchOrders : fetchDashboardMetrics} 
               className="text-xs bg-slate-800 text-white px-3 py-2 rounded-lg hover:bg-slate-700 transition cursor-pointer hidden md:block"
@@ -404,18 +456,17 @@ export default function AdminCockpitPage() {
           </div>
         </header>
 
-        {/* ÁREA DE CONTEÚDO DINÂMICO */}
         <main className="flex-1 p-6">
           {activeTab === 'kanban' && (
             <div>
-              {/* Seletor mobile caso a tela seja pequena */}
               <div className="sm:hidden mb-4 bg-purple-50 border border-purple-200 p-3 rounded-lg flex items-center justify-between">
                 <span className="text-xs font-semibold text-purple-700">Unidade Ativa:</span>
                 <select
-                  value={currentStoreId || ''}
-                  onChange={(e) => setStoreId(e.target.value)}
+                  value={selectedKanbanStore}
+                  onChange={(e) => handleKanbanStoreChange(e.target.value)}
                   className="text-xs font-bold text-slate-800 bg-transparent focus:outline-none cursor-pointer"
                 >
+                  <option value="ALL">🌐 Todas as Lojas</option>
                   {stores.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.name} ({s.unit_type || 'LOJA'})
@@ -425,15 +476,15 @@ export default function AdminCockpitPage() {
               </div>
 
               {loading ? (
-                <div className="text-center py-12 text-slate-500 font-medium">Carregando pedidos da unidade...</div>
+                <div className="text-center py-12 text-slate-500 font-medium">Carregando pedidos do grupo...</div>
               ) : orders.length === 0 ? (
                 <div className="bg-white p-12 rounded-2xl shadow-xs border border-slate-200 text-center space-y-3">
                   <div className="w-12 h-12 bg-pink-50 text-pink-600 rounded-full flex items-center justify-center mx-auto font-bold text-base">
                     0
                   </div>
-                  <h2 className="text-base font-bold text-slate-800">Nenhum pedido nesta unidade</h2>
+                  <h2 className="text-base font-bold text-slate-800">Nenhum pedido encontrado</h2>
                   <p className="text-xs text-slate-500 max-w-sm mx-auto">
-                    A unidade <span className="font-semibold text-slate-700">{store?.name}</span> ainda não possui pedidos cadastrados. Clique em <span className="font-semibold text-pink-600">"Novo Pedido"</span> acima para registrar a operação!
+                    Não há pedidos cadastrados para a visualização atual. Clique em <span className="font-semibold text-pink-600">"Novo Pedido"</span> acima para registrar a operação!
                   </p>
                 </div>
               ) : (
@@ -463,6 +514,14 @@ export default function AdminCockpitPage() {
                                   {order.delivery_type === 'DELIVERY' ? '🛵 Entrega' : '🏪 Retirada'}
                                 </span>
                               </div>
+
+                              {selectedKanbanStore === 'ALL' && (
+                                <div>
+                                  <span className="inline-block text-[10px] bg-purple-100 text-purple-700 font-bold px-2 py-0.5 rounded-md border border-purple-200 truncate max-w-full">
+                                    🏢 {getStoreName(order.store_id)}
+                                  </span>
+                                </div>
+                              )}
 
                               <h3 className="font-semibold text-slate-800 text-sm">{order.customers?.name}</h3>
 
@@ -535,7 +594,6 @@ export default function AdminCockpitPage() {
 
           {activeTab === 'dashboard' && (
             <div className="space-y-6">
-              {/* Título da Seção do Dashboard (Sem botão duplicado) */}
               <div className="bg-white p-4 rounded-xl shadow-xs border border-slate-200">
                 <h2 className="text-base font-bold text-slate-800">Dashboard Executivo Global</h2>
                 <p className="text-xs text-slate-500">Métricas consolidadas de todas as unidades do grupo</p>
@@ -545,7 +603,6 @@ export default function AdminCockpitPage() {
                 <div className="text-center py-12 text-slate-500 font-medium">Calculando indicadores financeiros...</div>
               ) : (
                 <>
-                  {/* CARDS DE KPIS */}
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                     <div className="bg-white p-5 rounded-xl shadow-xs border border-slate-200 space-y-1">
                       <p className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Faturamento Total do Grupo</p>
@@ -572,7 +629,6 @@ export default function AdminCockpitPage() {
                     </div>
                   </div>
 
-                  {/* DESEMPENHO POR UNIDADE (EXPANSÍVEL) */}
                   <div className="bg-white rounded-xl shadow-xs border border-slate-200 p-5 space-y-4">
                     <div>
                       <h3 className="font-bold text-slate-800 text-sm">Visão Detalhada por Unidade / Filial</h3>
@@ -586,7 +642,6 @@ export default function AdminCockpitPage() {
 
                         return (
                           <div key={idx} className="border border-slate-200 rounded-xl overflow-hidden transition">
-                            {/* Linha Principal (Clicável) */}
                             <div 
                               onClick={() => setExpandedStoreId(isExpanded ? null : item.storeId)}
                               className="p-4 bg-slate-50/60 hover:bg-slate-100/80 flex items-center justify-between cursor-pointer transition"
@@ -612,7 +667,6 @@ export default function AdminCockpitPage() {
                               </div>
                             </div>
 
-                            {/* Conteúdo Expansível com Informações Gerenciais */}
                             {isExpanded && (
                               <div className="p-4 bg-white border-t border-slate-200 grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
                                 <div className="bg-slate-50 p-3 rounded-lg border border-slate-100 space-y-1">
@@ -630,7 +684,7 @@ export default function AdminCockpitPage() {
                                   </div>
                                   <button
                                     onClick={() => {
-                                      setStoreId(item.storeId);
+                                      handleKanbanStoreChange(item.storeId);
                                       setActiveTab('kanban');
                                     }}
                                     className="bg-pink-600 hover:bg-pink-700 text-white px-3 py-1.5 rounded-md font-medium transition cursor-pointer"
@@ -670,6 +724,12 @@ export default function AdminCockpitPage() {
             </div>
           )}
         </main>
+
+        {/* RODAPÉ PROFISSIONAL COM ASSINATURA */}
+        <footer className="bg-white border-t border-slate-200 py-4 px-6 text-center text-xs text-slate-400 flex flex-col sm:flex-row items-center justify-between gap-2 mt-auto">
+          <span>© {new Date().getFullYear()} SaaS Confeitarias — Todos os direitos reservados.</span>
+          <span className="font-medium text-slate-600">Desenvolvido por Júlio Carnicelli</span>
+        </footer>
       </div>
 
       {/* MODAL DE NOVO PEDIDO */}

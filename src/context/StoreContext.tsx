@@ -1,3 +1,9 @@
+/**
+ * Arquivo: src/context/StoreContext.tsx
+ * Módulo: Contexto Global Multi-Tenant
+ * Desenvolvido por: Júlio Carnicelli
+ */
+
 'use client';
 
 import React, { createContext, useContext, useEffect, useState } from 'react';
@@ -63,11 +69,10 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
         if (!error && storesData && storesData.length > 0) {
           setStores(storesData);
-          // Se não houver ID selecionado, pega o primeiro
           setCurrentStoreId((prev) => prev || storesData[0].id);
         }
       } catch (err) {
-        console.error('Erro no contexto:', err);
+        console.error('Erro no contexto de lojas:', err);
       } finally {
         setLoading(false);
       }
