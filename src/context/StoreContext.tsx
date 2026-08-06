@@ -19,6 +19,7 @@ export interface Store {
   primary_color?: string | null;
   parent_id?: string | null;
   unit_type?: string | null;
+  min_deposit_percent?: number; // % Mínimo de sinal configurável por loja
 }
 
 interface StoreContextType {
@@ -51,6 +52,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
           return;
         }
 
+        // Buscamos os vínculos do usuário na tabela user_stores
         const { data: userStores } = await supabase
           .from('user_stores')
           .select('store_id, role')
@@ -61,6 +63,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
 
         let query = supabase.from('stores').select('*').order('name', { ascending: true });
 
+        // Se NÃO for admin e houver restrições, filtramos. 
+        // Se for admin, a query roda sem filtro algum e traz TODAS as lojas cadastradas na base!
         if (!isAdmin && allowedIds.length > 0) {
           query = query.in('id', allowedIds);
         }
